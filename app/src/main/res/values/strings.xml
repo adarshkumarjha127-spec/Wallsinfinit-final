@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Walls Infinit</string>
+    <string name="wallpaper_description">An interactive live wallpaper with smooth parallax, drifting transitions, and intelligent battery protection.</string>
+    <string name="title_active_wallpaper">Active Wallpaper</string>
+    <string name="title_settings">Settings</string>
+    <string name="btn_apply">Set as Live Wallpaper</string>
+    <string name="widget_description">A sleek minimalist clock with active wallpaper title.</string>
+</resources>

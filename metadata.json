@@ -1,0 +1,6 @@
+{
+  "name": "Walls Infinit",
+  "description": "An interactive, battery-efficient premium live wallpaper manager featuring custom fluid panning, camera drifting, rain, and snow effects personalized for Adu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
