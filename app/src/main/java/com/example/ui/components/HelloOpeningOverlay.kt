@@ -63,31 +63,31 @@ fun HelloOpeningOverlay(
     // Build handwriting vector strokes once in memory (monoline clean script proportions)
     val strokeData = remember { buildWallsInfinitScriptStrokes() }
 
-    // Single sequential choreography: ZERO recompositions during the entire 3.4s write
+    // Single sequential choreography: ZERO recompositions during the brisk ~1.15s write
     LaunchedEffect(Unit) {
         val writeEasing = CubicBezierEasing(0.30f, 0.06f, 0.24f, 1.0f)
         writeProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 3400, easing = writeEasing)
+            animationSpec = tween(durationMillis = 1150, easing = writeEasing)
         )
         // Pen has lifted — quietly mount the main studio tree underneath while overlay is opaque
         latestOnReadyToReveal.value.invoke()
         glowPulse.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 360, easing = LinearEasing)
+            animationSpec = tween(durationMillis = 180, easing = LinearEasing)
         )
-        // Give the studio tree a calm moment to finish its first GPU pass without rushing
+        // Brief window for the studio tree to finish its first GPU pass
         if (!latestPrewarmReady.value) {
-            withTimeoutOrNull(360L) {
+            withTimeoutOrNull(180L) {
                 snapshotFlow { latestPrewarmReady.value }.first { it }
             }
         } else {
-            delay(200L)
+            delay(80L)
         }
         overlayAlpha.animateTo(
             targetValue = 0f,
             animationSpec = tween(
-                durationMillis = 420,
+                durationMillis = 220,
                 easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
             )
         )

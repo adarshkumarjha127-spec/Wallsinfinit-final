@@ -19,6 +19,8 @@ import com.example.data.AppSettings
 import com.example.data.Wallpaper
 import com.example.data.WallpaperDatabase
 import com.example.data.WallpaperRepository
+import com.example.effect.BehindTheGlassRenderer
+import com.example.effect.SilentRainRenderer
 import com.example.widget.ClockWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +45,10 @@ class MotionWallpaperService : WallpaperService() {
         @Volatile
         var isEngineBound: Boolean = false
             private set
+
+        @Volatile
+        var lastFrameDrawMs: Float = -1f
+            private set
     }
 
     private val database by lazy { WallpaperDatabase.getDatabase(this) }
@@ -60,25 +66,6 @@ class MotionWallpaperService : WallpaperService() {
         private val frostPaint = Paint().apply {
             color = android.graphics.Color.argb(85, 10, 14, 22) // cinematic frosted overlay
             style = Paint.Style.FILL
-        }
-        private val streakPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            strokeWidth = 1.0f
-        }
-        private val dropPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.BLACK
-        }
-        private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-        }
-        private val causticPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-        }
-        private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
         }
         private val sakuraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.FILL
@@ -154,12 +141,6 @@ class MotionWallpaperService : WallpaperService() {
 
         private var loadingJob: Job? = null
 
-        // Silent Rain variables
-        private val rainStreaks = mutableListOf<SilentRainStreak>()
-        private val glassDroplets = mutableListOf<GlassDroplet>()
-        private var targetRainAngle = 12f
-        private var currentRainAngle = 12f
-        private var lastRainAngleShiftTime = 0L
         private var rainShader: android.graphics.BitmapShader? = null
         
         // Sakura variables
@@ -185,42 +166,9 @@ class MotionWallpaperService : WallpaperService() {
             color = android.graphics.Color.BLACK
         }
 
-        // Behind the Glass variables
-        private val behindTheGlassSilhouettes = mutableListOf<BehindTheGlassSilhouette>()
-        private val behindGlassSilhouettePath = android.graphics.Path()
-        private val behindGlassSilhouetteBodyPath = android.graphics.Path()
-        private val behindGlassSilhouetteLeftArmPath = android.graphics.Path()
-        private val behindGlassSilhouetteRightArmPath = android.graphics.Path()
-        private val behindGlassContactPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val behindGlassArmUpPath = android.graphics.Path()
-        private val behindGlassHandPath = android.graphics.Path()
-        private val behindGlassTransformedPath = android.graphics.Path()
-        private val behindGlassDrawMatrix = android.graphics.Matrix()
-        private val behindGlassSilhouettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.rgb(6, 8, 14)
-        }
-        private val behindGlassBacklightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val behindGlassFogOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = android.graphics.Color.argb(85, 10, 14, 20)
-        }
-        private val behindGlassHazePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val behindGlassHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val behindGlassVignettePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private var behindGlassFarBlur: android.graphics.BlurMaskFilter? = null
-        private var behindGlassMidBlur: android.graphics.BlurMaskFilter? = null
-        private var behindGlassNearBlur: android.graphics.BlurMaskFilter? = null
-        private var behindGlassHandBlur: android.graphics.BlurMaskFilter? = null
-        private var behindGlassHaloBlur: android.graphics.BlurMaskFilter? = null
+        // Behind the Glass (classic silhouette modified with realistic human proportions & downward scratch)
+        private val behindTheGlassRenderer = BehindTheGlassRenderer(previewMode = false)
+        private val silentRainRenderer = SilentRainRenderer()
 
         private val batterySaverBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.argb(175, 239, 83, 80)
@@ -376,16 +324,13 @@ class MotionWallpaperService : WallpaperService() {
             rainShader = null
             cachedKeyguardManager = null
             isEngineBound = activeEngineCount.decrementAndGet().coerceAtLeast(0) > 0
+            if (!isEngineBound) {
+                lastFrameDrawMs = -1f
+            }
 
-            rainStreaks.clear()
-            glassDroplets.clear()
+            silentRainRenderer.initialize(0f, 0f)
             sakuraPetals.clear()
             autumnLeaves.clear()
-            behindTheGlassSilhouettes.clear()
-            behindGlassSilhouettePath.reset()
-            behindGlassSilhouetteBodyPath.reset()
-            behindGlassSilhouetteLeftArmPath.reset()
-            behindGlassSilhouetteRightArmPath.reset()
         }
 
         override fun onZoomChanged(zoom: Float) {
@@ -582,11 +527,12 @@ class MotionWallpaperService : WallpaperService() {
         }
 
         private fun initializeParticles(width: Int, height: Int) {
-            rainStreaks.clear()
-            glassDroplets.clear()
             sakuraPetals.clear()
             autumnLeaves.clear()
-            if (width <= 0 || height <= 0) return
+            if (width <= 0 || height <= 0) {
+                silentRainRenderer.initialize(0f, 0f)
+                return
+            }
 
             // Initialize Sakura paths & petals
             val density = resources.displayMetrics.density
@@ -617,75 +563,7 @@ class MotionWallpaperService : WallpaperService() {
             }
 
             // Initialize Silent Rain
-            currentRainAngle = 12f
-            targetRainAngle = 12f
-            lastRainAngleShiftTime = System.currentTimeMillis()
-            
-            // Background Layer (base density: 80)
-            val rainBgCount = (80 * effectDensity).roundToInt().coerceIn(40, 180)
-            for (i in 0 until rainBgCount) {
-                rainStreaks.add(createRainStreak(width.toFloat(), height.toFloat(), 0, true))
-            }
-            // Middle Layer (base density: 40)
-            val rainMidCount = (40 * effectDensity).roundToInt().coerceIn(20, 90)
-            for (i in 0 until rainMidCount) {
-                rainStreaks.add(createRainStreak(width.toFloat(), height.toFloat(), 1, true))
-            }
-            // Foreground Layer (base density: 15)
-            val rainFgCount = (15 * effectDensity).roundToInt().coerceIn(8, 35)
-            for (i in 0 until rainFgCount) {
-                rainStreaks.add(createRainStreak(width.toFloat(), height.toFloat(), 2, true))
-            }
-            initializeBehindTheGlass(width, height)
-        }
-
-        private fun createRainStreak(screenWidth: Float, screenHeight: Float, layer: Int, initialYRandom: Boolean): SilentRainStreak {
-            val y = if (initialYRandom) {
-                (Math.random() * (screenHeight + 100f)).toFloat() - 50f
-            } else {
-                -100f - (Math.random() * 150f).toFloat()
-            }
-            val x = (Math.random() * (screenWidth + 200f)).toFloat() - 100f
-            
-            val speed: Float
-            val length: Float
-            val strokeW: Float
-            val alpha: Float
-            
-            when (layer) {
-                0 -> { // Background
-                    speed = 220f + (Math.random() * 80f).toFloat() // dp/sec
-                    length = 15f + (Math.random() * 15f).toFloat() // dp
-                    strokeW = 0.5f + (Math.random() * 0.4f).toFloat() // dp
-                    alpha = 0.05f + (Math.random() * 0.07f).toFloat()
-                }
-                1 -> { // Middle
-                    speed = 450f + (Math.random() * 120f).toFloat() // dp/sec
-                    length = 30f + (Math.random() * 15f).toFloat() // dp
-                    strokeW = 0.8f + (Math.random() * 0.4f).toFloat() // dp
-                    alpha = 0.12f + (Math.random() * 0.08f).toFloat()
-                }
-                else -> { // Foreground
-                    speed = 800f + (Math.random() * 200f).toFloat() // dp/sec
-                    length = 55f + (Math.random() * 25f).toFloat() // dp
-                    strokeW = 1.4f + (Math.random() * 0.5f).toFloat() // dp
-                    alpha = 0.20f + (Math.random() * 0.10f).toFloat()
-                }
-            }
-            
-            val speedMultiplier = 0.85f + (Math.random() * 0.3f).toFloat()
-            
-            return SilentRainStreak(
-                x = x,
-                y = y,
-                layer = layer,
-                speedY = speed,
-                length = length,
-                strokeW = strokeW,
-                baseAlpha = alpha,
-                currentAlpha = alpha,
-                speedMultiplier = speedMultiplier
-            )
+            silentRainRenderer.initialize(width.toFloat(), height.toFloat(), effectDensity)
         }
 
         private fun initializeSakuraPaths() {
@@ -1007,6 +885,7 @@ class MotionWallpaperService : WallpaperService() {
                 }
             } ?: return
 
+            val drawStartNanos = System.nanoTime()
             try {
                 val bitmap = currentBitmap
                 if (bitmap == null || bitmap.isRecycled) {
@@ -1299,178 +1178,27 @@ class MotionWallpaperService : WallpaperService() {
                         "rain" -> {
                             val density = resources.displayMetrics.density
                             val intensity = currentSettings?.motionIntensity ?: 1.0f
-                            val effectiveSpeedFactor = speedFactor * intensity
-                            val dtSeconds = dt * effectiveSpeedFactor
-
-                            // --- 1. Rain Direction / gradual wind shift ---
-                            val currentTime = System.currentTimeMillis()
-                            if (currentTime - lastRainAngleShiftTime > (15000 + (Math.random() * 5000)).toLong()) {
-                                lastRainAngleShiftTime = currentTime
-                                val shift = 3f + (Math.random() * 2f).toFloat()
-                                val sign = if (Math.random() < 0.5) -1f else 1f
-                                targetRainAngle = (currentRainAngle + sign * shift).coerceIn(8f, 16f) // Keep angle bounded elegantly between 8 and 16 degrees
-                            }
-                            
-                            val angleDiff = targetRainAngle - currentRainAngle
-                            if (Math.abs(angleDiff) > 0.01f) {
-                                val step = 0.15f * dtSeconds * effectiveSpeedFactor
-                                currentRainAngle += angleDiff.coerceIn(-step, step)
-                            }
-                            
-                            val angleRad = Math.toRadians(currentRainAngle.toDouble()).toFloat()
-                            val cosAngle = Math.cos(angleRad.toDouble()).toFloat()
-                            val sinAngle = Math.sin(angleRad.toDouble()).toFloat()
-
-                            // --- 2. Update and draw rain streaks (grouped by layers: background, middle, foreground) ---
-                            for (streak in rainStreaks) {
-                                // Calculate individual movement
-                                val moveY = streak.speedY * dtSeconds * density * effectiveSpeedFactor * streak.speedMultiplier
-                                val moveX = moveY * (sinAngle / cosAngle) // relative to angle
-                                
-                                streak.y += moveY
-                                streak.x += moveX
-
-                                // Recycle off-screen drops
-                                if (streak.y > screenHeight + 50f || streak.x > screenWidth + 100f || streak.x < -100f) {
-                                    streak.y = -50f - (Math.random() * 40f).toFloat()
-                                    streak.x = (Math.random() * (screenWidth + 200f)).toFloat() - 100f
-                                }
-
-                                // Glistening/Catching light logic: occasionally streaks catch light briefly
-                                val lightGlow = Math.sin((animTime * 1.5f * intensity + streak.x * 0.012f + streak.y * 0.006f).toDouble()).toFloat()
-                                val shimmer = if (lightGlow > 0.85f) (lightGlow - 0.85f) * 0.5f * streak.baseAlpha else 0f
-                                streak.currentAlpha = (streak.baseAlpha + shimmer).coerceIn(0f, 1f)
-
-                                // Layered parallax slide
-                                val rainParallaxX = when (streak.layer) {
-                                    0 -> -10f * density * (smoothXOffset - 0.5f)
-                                    1 -> 10f * density * (smoothXOffset - 0.5f)
-                                    else -> 28f * density * (smoothXOffset - 0.5f)
-                                }
-
-                                // Draw rain streak
-                                streakPaint.strokeWidth = streak.strokeW * density
-                                streakPaint.color = android.graphics.Color.WHITE
-                                streakPaint.alpha = (streak.currentAlpha * 255).toInt().coerceIn(0, 255)
-
-                                val lengthPx = streak.length * density
-                                val drawX = streak.x + rainParallaxX
-                                val endX = drawX - sinAngle * lengthPx
-                                val endY = streak.y - cosAngle * lengthPx
-                                canvas.drawLine(drawX, streak.y, endX, endY, streakPaint)
-                            }
-
-                            // --- 3. Glass Droplets (Rare attached water droplets sliding down virtual glass) ---
                             val effectDensity = (currentSettings?.effectDensity ?: 1.0f).coerceIn(0.5f, 2.0f)
-                            val maxDroplets = (6 * intensity * effectDensity).roundToInt().coerceIn(2, 18)
-                            if (glassDroplets.size < maxDroplets && Math.random() < 0.003 * effectiveSpeedFactor * timeScale * effectDensity) {
-                                val gdX = (Math.random() * screenWidth).toFloat()
-                                val gdY = -50f - (Math.random() * 50f).toFloat()
-                                val radius = 4f + (Math.random() * 5f).toFloat() // dp
-                                val speedY = (12f + (Math.random() * 18f).toFloat()) * intensity // slide speed in dp/sec
-                                val maxRadius = radius * 1.5f
-                                glassDroplets.add(
-                                    GlassDroplet(
-                                        x = gdX,
-                                        y = gdY,
-                                        speedY = speedY,
-                                        radius = radius,
-                                        maxRadius = maxRadius,
-                                        slideDelay = System.currentTimeMillis() + ((1000..3500).random().toLong() / intensity).toLong(),
-                                        alpha = 0.3f + (Math.random() * 0.2f).toFloat()
-                                    )
-                                )
-                            }
-
-                            val iterator = glassDroplets.iterator()
-                            val dropletParallaxX = 35f * density * (smoothXOffset - 0.5f)
-                            while (iterator.hasNext()) {
-                                val gd = iterator.next()
-                                if (gd.isMerged) {
-                                    iterator.remove()
-                                    continue
-                                }
-
-                                // Movement & Merge physics
-                                if (currentTime > gd.slideDelay) {
-                                    val moveY = gd.speedY * dtSeconds * density * effectiveSpeedFactor
-                                    gd.y += moveY
-
-                                    // Add to trail for trace look
-                                    if (Math.random() < 0.22) {
-                                        gd.trailPoints.add(Pair(gd.x, gd.y))
-                                        if (gd.trailPoints.size > 12) {
-                                            gd.trailPoints.removeAt(0)
-                                        }
-                                    }
-
-                                    // Merge check with other active droplets
-                                    for (other in glassDroplets) {
-                                        if (other !== gd && !other.isMerged) {
-                                            val dx = gd.x - other.x
-                                            val dy = gd.y - other.y
-                                            val dist = Math.hypot(dx.toDouble(), dy.toDouble()).toFloat()
-                                            val mergeDist = (gd.radius + other.radius) * density * 0.95f
-                                            if (dist < mergeDist) {
-                                                if (gd.y > other.y || gd.radius >= other.radius) {
-                                                    other.isMerged = true
-                                                    gd.radius = (gd.radius + other.radius * 0.35f).coerceAtMost(gd.maxRadius)
-                                                    gd.speedY = (gd.speedY + 6f).coerceAtMost(45f)
-                                                } else {
-                                                    gd.isMerged = true
-                                                    other.radius = (other.radius + gd.radius * 0.35f).coerceAtMost(other.maxRadius)
-                                                    other.speedY = (other.speedY + 6f).coerceAtMost(45f)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Remove if slid off screen
-                                if (gd.y > screenHeight + 50f) {
-                                    iterator.remove()
-                                    continue
-                                }
-
-                                val rPx = gd.radius * density
-                                val drawGdx = gd.x + dropletParallaxX
-
-                                // Draw translucent trail
-                                if (gd.trailPoints.isNotEmpty()) {
-                                    trailPaint.strokeWidth = rPx * 0.35f
-                                    for (j in 0 until gd.trailPoints.size - 1) {
-                                        val p1 = gd.trailPoints[j]
-                                        val p2 = gd.trailPoints[j + 1]
-                                        val alphaRatio = (j.toFloat() / gd.trailPoints.size)
-                                        trailPaint.alpha = (gd.alpha * 0.08f * alphaRatio * 255).toInt().coerceIn(0, 255)
-                                        canvas.drawLine(p1.first + dropletParallaxX, p1.second, p2.first + dropletParallaxX, p2.second, trailPaint)
-                                    }
-                                }
-
-                                // Draw Glass Droplet structures:
-                                // 1. Dark refraction shadow bottom-right
-                                shadowPaint.alpha = (gd.alpha * 0.28f * 255).toInt().coerceIn(0, 255)
-                                canvas.drawCircle(drawGdx + 1.2f * density, gd.y + 1.2f * density, rPx, shadowPaint)
-
-                                // 2. Translucent droplet body
-                                dropPaint.reset()
-                                dropPaint.isAntiAlias = true
-                                dropPaint.color = android.graphics.Color.WHITE
-                                dropPaint.alpha = (gd.alpha * 0.12f * 255).toInt().coerceIn(0, 255)
-                                canvas.drawCircle(drawGdx, gd.y, rPx, dropPaint)
-
-                                // 3. White specular caustic glow bottom-right (refracted focus)
-                                causticPaint.alpha = (gd.alpha * 0.18f * 255).toInt().coerceIn(0, 255)
-                                canvas.drawCircle(drawGdx + rPx * 0.20f, gd.y + rPx * 0.20f, rPx * 0.55f, causticPaint)
-
-                                // 4. White specular reflection highlight top-left (crisp gloss)
-                                highlightPaint.alpha = (gd.alpha * 0.75f * 255).toInt().coerceIn(0, 255)
-                                canvas.drawCircle(drawGdx - rPx * 0.32f, gd.y - rPx * 0.32f, rPx * 0.24f, highlightPaint)
-                            }
+                            silentRainRenderer.update(
+                                screenWidth = screenWidth,
+                                screenHeight = screenHeight,
+                                density = density,
+                                dt = dt,
+                                speedFactor = speedFactor,
+                                intensity = intensity,
+                                effectDensity = effectDensity,
+                                animTime = animTime
+                            )
+                            silentRainRenderer.draw(
+                                canvas = canvas,
+                                density = density,
+                                smoothXOffset = smoothXOffset
+                            )
                         }
                         "behind_the_glass" -> {
-                            updateBehindTheGlass(canvas.width, canvas.height, speedFactor, dt, timeScale)
-                            renderBehindTheGlass(canvas, speedFactor, dt)
+                            val intensity = currentSettings?.motionIntensity ?: 1.0f
+                            behindTheGlassRenderer.update(dt = dt, speedFactor = speedFactor, intensity = intensity)
+                            behindTheGlassRenderer.draw(canvas, screenWidth, screenHeight, smoothXOffset)
                         }
                     }
                 }
@@ -1494,622 +1222,11 @@ class MotionWallpaperService : WallpaperService() {
                 } catch (e: Exception) {
                     // Ignore
                 }
+                lastFrameDrawMs = (System.nanoTime() - drawStartNanos) / 1_000_000f
             }
         }
 
-        private fun initializeBehindTheGlass(width: Int, height: Int) {
-            behindTheGlassSilhouettes.clear()
-            val density = resources.displayMetrics.density
-            
-            try {
-                behindGlassFarBlur = android.graphics.BlurMaskFilter(24f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                behindGlassMidBlur = android.graphics.BlurMaskFilter(12f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                behindGlassNearBlur = android.graphics.BlurMaskFilter(5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                behindGlassHandBlur = android.graphics.BlurMaskFilter(2.5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-                behindGlassHaloBlur = android.graphics.BlurMaskFilter(18f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            } catch (e: Exception) {}
-
-            buildBehindGlassSilhouettePath(behindGlassSilhouettePath, density, 0f, 0f)
-
-            val currentTime = System.currentTimeMillis()
-
-            // Figure 0: Left Silhouette (fades in/out, places hands randomly, fades to nothing slowly)
-            behindTheGlassSilhouettes.add(
-                BehindTheGlassSilhouette(
-                    id = 0,
-                    xRatio = 0.26f,
-                    yRatio = 0.62f,
-                    depth = 0.40f,
-                    targetDepth = 0.40f,
-                    scale = 0.80f,
-                    alpha = 0.72f,
-                    maxAlpha = 0.80f,
-                    driftSpeedX = 0.004f,
-                    driftDirection = 1f,
-                    swayPhase = 0f,
-                    swaySpeed = 0.35f,
-                    leftArmProgress = 0f,
-                    rightArmProgress = 0f,
-                    handReachProgress = 0f,
-                    targetHandReach = 0f,
-                    armSide = 0,
-                    nextActionTime = currentTime + 3500L,
-                    state = 1
-                )
-            )
-
-            // Figure 1: Right Silhouette (fades in/out, drifts, places hands randomly, fades to nothing slowly)
-            behindTheGlassSilhouettes.add(
-                BehindTheGlassSilhouette(
-                    id = 1,
-                    xRatio = 0.74f,
-                    yRatio = 0.66f,
-                    depth = 0.52f,
-                    targetDepth = 0.52f,
-                    scale = 0.90f,
-                    alpha = 0.82f,
-                    maxAlpha = 0.86f,
-                    driftSpeedX = 0.006f,
-                    driftDirection = -1f,
-                    swayPhase = (Math.PI * 0.7).toFloat(),
-                    swaySpeed = 0.25f,
-                    leftArmProgress = 0f,
-                    rightArmProgress = 0f,
-                    handReachProgress = 0f,
-                    targetHandReach = 0f,
-                    armSide = 1,
-                    nextActionTime = currentTime + 6500L,
-                    state = 1
-                )
-            )
-
-            // Figure 2: Center Approach Figure (emerges, approaches, places hands, then slowly fades out to nothing)
-            behindTheGlassSilhouettes.add(
-                BehindTheGlassSilhouette(
-                    id = 2,
-                    xRatio = 0.50f,
-                    yRatio = 0.72f,
-                    depth = 0.32f,
-                    targetDepth = 0.92f,
-                    scale = 1.0f,
-                    alpha = 0.65f,
-                    maxAlpha = 0.96f,
-                    driftSpeedX = 0f,
-                    driftDirection = 1f,
-                    swayPhase = (Math.PI * 1.3).toFloat(),
-                    swaySpeed = 0.20f,
-                    leftArmProgress = 0f,
-                    rightArmProgress = 0f,
-                    handReachProgress = 0f,
-                    targetHandReach = 0f,
-                    armSide = 1,
-                    nextActionTime = currentTime + 2200L,
-                    state = 0
-                )
-            )
-        }
-
-        private fun buildBehindGlassSilhouettePath(
-            targetPath: android.graphics.Path,
-            density: Float,
-            leftArmProgress: Float,
-            rightArmProgress: Float
-        ) {
-            val pL = leftArmProgress.coerceIn(0f, 1f)
-            val pR = rightArmProgress.coerceIn(0f, 1f)
-            targetPath.reset()
-            targetPath.fillType = android.graphics.Path.FillType.WINDING
-
-            val headTopY = -145f * density
-            val headBottomY = -85f * density
-            val headRx = 20f * density
-            val neckW = 12f * density
-            val trapStartY = -80f * density
-            val trapEndY = -52f * density
-            val waistX = 25f * density
-            val waistY = 60f * density
-            val hipX = 35f * density
-            val torsoBottomY = 140f * density
-
-            // 1. BASE BODY CONTOUR (Head, Neck, Shoulders, Torso, Hips) - Clockwise winding
-            behindGlassSilhouetteBodyPath.reset()
-            behindGlassSilhouetteBodyPath.apply {
-                moveTo(0f, headTopY)
-                // Right cranium down to jaw
-                cubicTo(headRx * 0.8f, headTopY, headRx, headTopY + 25f * density, headRx, headTopY + 38f * density)
-                cubicTo(headRx, headBottomY - 8f * density, neckW * 1.2f, headBottomY - 2f * density, neckW, headBottomY)
-                // Right trapezius down to right shoulder base
-                cubicTo(neckW, trapStartY, headRx * 1.5f, trapEndY - 8f * density, 50f * density, trapEndY)
-                // Right deltoid shoulder cap
-                cubicTo(65f * density, -44f * density, 72f * density, -35f * density, 72f * density, -20f * density)
-                // Right armpit / flank down to waist
-                cubicTo(50f * density, 0f, 36f * density, 20f * density, waistX, waistY)
-                // Right hip down to base
-                cubicTo(waistX - 1f * density, 85f * density, hipX - 2f * density, 115f * density, hipX, torsoBottomY)
-                // Torso bottom line
-                lineTo(-hipX, torsoBottomY)
-                // Left hip up to waist
-                cubicTo(-hipX + 2f * density, 115f * density, -waistX + 1f * density, 85f * density, -waistX, waistY)
-                // Left flank up to armpit / shoulder
-                cubicTo(-36f * density, 20f * density, -50f * density, 0f, -72f * density, -20f * density)
-                // Left deltoid shoulder cap
-                cubicTo(-72f * density, -35f * density, -65f * density, -44f * density, -50f * density, trapEndY)
-                // Left trapezius up to neck
-                cubicTo(-headRx * 1.5f, trapEndY - 8f * density, -neckW, trapStartY, -neckW, headBottomY)
-                // Left neck and cranium up to top
-                cubicTo(-neckW * 1.2f, headBottomY - 2f * density, -headRx, headBottomY - 8f * density, -headRx, headTopY + 38f * density)
-                cubicTo(-headRx, headTopY + 25f * density, -headRx * 0.8f, headTopY, 0f, headTopY)
-                close()
-            }
-            targetPath.addPath(behindGlassSilhouetteBodyPath)
-
-            // 2. LEFT ARM CONTOUR - Clockwise winding
-            val lShoulderTipX = (72f - pL * 6f) * density
-            val lShoulderTipY = (-35f - pL * 12f) * density
-            val lOuterElbowX = (76f + pL * 4f) * density
-            val lOuterElbowY = (35f - pL * 75f) * density
-            val lOuterWristX = (66f - pL * 18f) * density
-            val lOuterWristY = (135f - pL * 255f) * density
-            val lInnerWristX = (54f - pL * 20f) * density
-            val lInnerWristY = (135f - pL * 255f) * density
-            val lInnerElbowX = (58f - pL * 8f) * density
-            val lInnerElbowY = (35f - pL * 75f) * density
-            val lArmpitX = (36f - pL * 4f) * density
-            val lArmpitY = (-10f - pL * 15f) * density
-
-            behindGlassSilhouetteLeftArmPath.reset()
-            behindGlassSilhouetteLeftArmPath.apply {
-                moveTo(-lShoulderTipX, lShoulderTipY)
-                // Outer upper arm to elbow
-                cubicTo(-lShoulderTipX - 4f * density, lShoulderTipY + 15f * density, -lOuterElbowX - 2f * density, lOuterElbowY - 20f * density * (1f - pL * 0.3f), -lOuterElbowX, lOuterElbowY)
-                // Outer forearm to wrist
-                cubicTo(-lOuterElbowX - 2f * density, lOuterElbowY + 30f * density * (1f - pL), -lOuterWristX - 2f * density, lOuterWristY + 25f * density * (1f - pL), -lOuterWristX, lOuterWristY)
-
-                if (pL <= 0.05f) {
-                    // Relaxed wrist bottom
-                    lineTo(-lInnerWristX, lInnerWristY)
-                } else {
-                    // Left Hand with Long, Slender, Articulated Sharp Human-like Fingers
-                    val s = pL * density
-                    val px = -lInnerWristX
-                    val py = lInnerWristY
-
-                    // Thumb (abducted, articulated, tapered sharp tip)
-                    cubicTo(px + 10f * s, py - 6f * s, px + 22f * s, py - 18f * s, px + 26f * s, py - 26f * s)
-                    cubicTo(px + 28f * s, py - 32f * s, px + 23f * s, py - 36f * s, px + 20f * s, py - 36f * s) // Sharp tip
-                    cubicTo(px + 14f * s, py - 30f * s, px + 10f * s, py - 22f * s, px + 6f * s, py - 14f * s)  // Webbing valley to index
-
-                    // Index finger (long, slender, sharp tip)
-                    cubicTo(px + 5f * s, py - 24f * s, px + 6f * s, py - 44f * s, px + 3f * s, py - 64f * s)
-                    cubicTo(px + 1f * s, py - 66f * s, px - 1f * s, py - 66f * s, px - 2f * s, py - 64f * s) // Sharp tip
-                    cubicTo(px - 4f * s, py - 44f * s, px - 4f * s, py - 26f * s, px - 5f * s, py - 20f * s)  // Webbing valley to middle
-
-                    // Middle finger (longest, human proportions, delicate sharp tip)
-                    cubicTo(px - 6f * s, py - 26f * s, px - 9f * s, py - 52f * s, px - 12f * s, py - 75f * s)
-                    cubicTo(px - 14f * s, py - 77f * s, px - 16f * s, py - 77f * s, px - 17f * s, py - 75f * s) // Sharp tip
-                    cubicTo(px - 19f * s, py - 52f * s, px - 18f * s, py - 28f * s, px - 19f * s, py - 22f * s) // Webbing valley to ring
-
-                    // Ring finger (long slender finger, sharp tip)
-                    cubicTo(px - 20f * s, py - 26f * s, px - 25f * s, py - 46f * s, px - 29f * s, py - 68f * s)
-                    cubicTo(px - 31f * s, py - 70f * s, px - 33f * s, py - 70f * s, px - 34f * s, py - 68f * s) // Sharp tip
-                    cubicTo(px - 34f * s, py - 46f * s, px - 32f * s, py - 26f * s, px - 31f * s, py - 20f * s) // Webbing valley to pinky
-
-                    // Pinky finger (slender, sharp tip)
-                    cubicTo(px - 32f * s, py - 22f * s, px - 38f * s, py - 38f * s, px - 43f * s, py - 54f * s)
-                    cubicTo(px - 45f * s, py - 55f * s, px - 46f * s, py - 53f * s, px - 46f * s, py - 50f * s) // Sharp tip
-                    cubicTo(px - 44f * s, py - 36f * s, px - 40f * s, py - 20f * s, -lOuterWristX, lOuterWristY) // Connects to outer wrist
-                }
-
-                // Inner forearm: wrist to elbow
-                cubicTo(-lInnerWristX - 2f * density, lInnerWristY + 20f * density * (1f - pL), -lInnerElbowX - 2f * density, lInnerElbowY + 35f * density * (1f - pL), -lInnerElbowX, lInnerElbowY)
-                // Inner upper arm: elbow to armpit
-                cubicTo(-lInnerElbowX + 4f * density, lInnerElbowY - 15f * density * pL, -lArmpitX - 8f * density, lArmpitY + 20f * density * (1f - pL * 0.5f), -lArmpitX, lArmpitY)
-                // Flank/axilla up to shoulder tip
-                cubicTo(-lArmpitX, lArmpitY - 10f * density, -lShoulderTipX + 8f * density, lShoulderTipY + 8f * density, -lShoulderTipX, lShoulderTipY)
-                close()
-            }
-            targetPath.addPath(behindGlassSilhouetteLeftArmPath)
-
-            // 3. RIGHT ARM CONTOUR - Clockwise winding
-            val rShoulderTipX = (72f - pR * 6f) * density
-            val rShoulderTipY = (-35f - pR * 12f) * density
-            val rOuterElbowX = (76f + pR * 4f) * density
-            val rOuterElbowY = (35f - pR * 75f) * density
-            val rOuterWristX = (66f - pR * 18f) * density
-            val rOuterWristY = (135f - pR * 255f) * density
-            val rInnerWristX = (54f - pR * 20f) * density
-            val rInnerWristY = (135f - pR * 255f) * density
-            val rInnerElbowX = (58f - pR * 8f) * density
-            val rInnerElbowY = (35f - pR * 75f) * density
-            val rArmpitX = (36f - pR * 4f) * density
-            val rArmpitY = (-10f - pR * 15f) * density
-
-            behindGlassSilhouetteRightArmPath.reset()
-            behindGlassSilhouetteRightArmPath.apply {
-                moveTo(rShoulderTipX, rShoulderTipY)
-                // Axilla / armpit down from shoulder
-                cubicTo(rShoulderTipX - 8f * density, rShoulderTipY + 8f * density, rArmpitX, rArmpitY - 10f * density, rArmpitX, rArmpitY)
-                // Inner upper arm: armpit to inner elbow
-                cubicTo(rArmpitX + 8f * density, rArmpitY + 20f * density * (1f - pR * 0.5f), rInnerElbowX - 4f * density, rInnerElbowY - 15f * density * pR, rInnerElbowX, rInnerElbowY)
-                // Inner forearm: inner elbow to inner wrist
-                cubicTo(rInnerElbowX - 2f * density, rInnerElbowY + 35f * density * (1f - pR), rInnerWristX - 2f * density, rInnerWristY + 20f * density * (1f - pR), rInnerWristX, rInnerWristY)
-
-                if (pR <= 0.05f) {
-                    // Relaxed wrist bottom
-                    lineTo(rOuterWristX, rOuterWristY)
-                } else {
-                    // Right Hand with Long, Slender, Articulated Sharp Human-like Fingers
-                    val s = pR * density
-                    val px = rInnerWristX
-                    val py = rInnerWristY
-
-                    // Thumb (abducted, articulated, tapered sharp tip)
-                    cubicTo(px - 10f * s, py - 6f * s, px - 22f * s, py - 18f * s, px - 26f * s, py - 26f * s)
-                    cubicTo(px - 28f * s, py - 32f * s, px - 23f * s, py - 36f * s, px - 20f * s, py - 36f * s) // Sharp tip
-                    cubicTo(px - 14f * s, py - 30f * s, px - 10f * s, py - 22f * s, px - 6f * s, py - 14f * s)  // Webbing valley to index
-
-                    // Index finger (long, slender, sharp tip)
-                    cubicTo(px - 5f * s, py - 24f * s, px - 6f * s, py - 44f * s, px - 3f * s, py - 64f * s)
-                    cubicTo(px - 1f * s, py - 66f * s, px + 1f * s, py - 66f * s, px + 2f * s, py - 64f * s) // Sharp tip
-                    cubicTo(px + 4f * s, py - 44f * s, px + 4f * s, py - 26f * s, px + 5f * s, py - 20f * s)  // Webbing valley to middle
-
-                    // Middle finger (longest, human proportions, delicate sharp tip)
-                    cubicTo(px + 6f * s, py - 26f * s, px + 9f * s, py - 52f * s, px + 12f * s, py - 75f * s)
-                    cubicTo(px + 14f * s, py - 77f * s, px + 16f * s, py - 77f * s, px + 17f * s, py - 75f * s) // Sharp tip
-                    cubicTo(px + 19f * s, py - 52f * s, px + 18f * s, py - 28f * s, px + 19f * s, py - 22f * s) // Webbing valley to ring
-
-                    // Ring finger (long slender finger, sharp tip)
-                    cubicTo(px + 20f * s, py - 26f * s, px + 25f * s, py - 46f * s, px + 29f * s, py - 68f * s)
-                    cubicTo(px + 31f * s, py - 70f * s, px + 33f * s, py - 70f * s, px + 34f * s, py - 68f * s) // Sharp tip
-                    cubicTo(px + 34f * s, py - 46f * s, px + 32f * s, py - 26f * s, px + 31f * s, py - 20f * s) // Webbing valley to pinky
-
-                    // Pinky finger (slender, sharp tip)
-                    cubicTo(px + 32f * s, py - 22f * s, px + 38f * s, py - 38f * s, px + 43f * s, py - 54f * s)
-                    cubicTo(px + 45f * s, py - 55f * s, px + 46f * s, py - 53f * s, px + 46f * s, py - 50f * s) // Sharp tip
-                    cubicTo(px + 44f * s, py - 36f * s, px + 40f * s, py - 20f * s, rOuterWristX, rOuterWristY) // Connects to outer wrist
-                }
-
-                // Outer forearm: outer wrist to outer elbow
-                cubicTo(rOuterWristX + 2f * density, rOuterWristY + 25f * density * (1f - pR), rOuterElbowX - 2f * density, rOuterElbowY + 30f * density * (1f - pR), rOuterElbowX, rOuterElbowY)
-                // Outer upper arm: outer elbow to shoulder tip
-                cubicTo(rOuterElbowX + 2f * density, rOuterElbowY - 20f * density * (1f - pR * 0.3f), rShoulderTipX + 4f * density, rShoulderTipY + 15f * density, rShoulderTipX, rShoulderTipY)
-                close()
-            }
-            targetPath.addPath(behindGlassSilhouetteRightArmPath)
-        }
-
-        private fun updateBehindTheGlass(width: Int, height: Int, speedFactor: Float, dt: Float, timeScale: Float) {
-            val intensity = currentSettings?.motionIntensity ?: 1.0f
-            val dtSeconds = dt * speedFactor * intensity
-            val currentTime = System.currentTimeMillis()
-
-            // Check if any character is currently raising hand, touching glass, or retracting hand
-            val isAnyoneInteracting = behindTheGlassSilhouettes.any { it.state in 2..4 }
-
-            for (s in behindTheGlassSilhouettes) {
-                // Natural breathing / posture sway
-                s.swayPhase += s.swaySpeed * dtSeconds
-
-                when (s.state) {
-                    0 -> {
-                        // 0: EMERGE / FADE IN SLOWLY
-                        s.alpha += 0.30f * dtSeconds
-                        if (s.id == 2) {
-                            s.depth = (s.depth + 0.20f * dtSeconds).coerceAtMost(0.92f)
-                        }
-                        if (s.alpha >= s.maxAlpha) {
-                            s.alpha = s.maxAlpha
-                            s.state = 1
-                            val waitDuration = when (s.id) {
-                                0 -> (2500..5000).random().toLong()
-                                1 -> (3000..6000).random().toLong()
-                                else -> (1200..2500).random().toLong()
-                            }
-                            s.nextActionTime = currentTime + waitDuration
-                        }
-                    }
-                    1 -> {
-                        // 1: IDLE / DRIFT IN BACKGROUND
-                        if (s.id == 1) {
-                            s.xRatio += s.driftSpeedX * s.driftDirection * dtSeconds
-                            if (s.xRatio < 0.55f) {
-                                s.xRatio = 0.55f
-                                s.driftDirection = 1f
-                            } else if (s.xRatio > 0.86f) {
-                                s.xRatio = 0.86f
-                                s.driftDirection = -1f
-                            }
-                        }
-                        if (currentTime >= s.nextActionTime) {
-                            // MUTUAL EXCLUSION: Only ONE character can place hand on glass at a time!
-                            if (!isAnyoneInteracting) {
-                                // Begin raising hand(s) to interact
-                                s.state = 2
-                                s.handReachProgress = 0f
-                                s.armSide = when (s.id) {
-                                    0 -> if (Math.random() < 0.65) 0 else 2 // Left figure prefers left or both
-                                    1 -> if (Math.random() < 0.65) 1 else 2 // Right figure prefers right or both
-                                    else -> (0..2).random()                 // Center figure chooses left, right, or both
-                                }
-                            } else {
-                                // Another character is interacting right now.
-                                // Background figures can ambiently fade out and reappear elsewhere!
-                                if (Math.random() < 0.35 && s.id != 2) {
-                                    s.state = 5 // Begin slow fade out
-                                } else {
-                                    s.nextActionTime = currentTime + 1500L
-                                }
-                            }
-                        }
-                    }
-                    2 -> {
-                        // 2: RAISING HAND(S) TO PLACE ON GLASS
-                        s.handReachProgress += 0.45f * dtSeconds
-                        val p = s.handReachProgress.coerceIn(0f, 1f)
-                        when (s.armSide) {
-                            0 -> { s.leftArmProgress = p; s.rightArmProgress = 0f }
-                            1 -> { s.rightArmProgress = p; s.leftArmProgress = 0f }
-                            else -> { s.leftArmProgress = p; s.rightArmProgress = p }
-                        }
-                        if (s.handReachProgress >= 1.0f) {
-                            s.handReachProgress = 1.0f
-                            s.state = 3
-                            val lingerDuration = when (s.id) {
-                                2 -> (3000..4500).random().toLong()
-                                else -> (2000..3800).random().toLong()
-                            }
-                            s.nextActionTime = currentTime + lingerDuration
-                        }
-                    }
-                    3 -> {
-                        // 3: TOUCHING GLASS BARRIER LINGER
-                        s.handReachProgress = 1.0f
-                        when (s.armSide) {
-                            0 -> { s.leftArmProgress = 1f; s.rightArmProgress = 0f }
-                            1 -> { s.rightArmProgress = 1f; s.leftArmProgress = 0f }
-                            else -> { s.leftArmProgress = 1f; s.rightArmProgress = 1f }
-                        }
-                        if (currentTime >= s.nextActionTime) {
-                            // MUST RETRACT HAND FIRST BEFORE FADING AWAY
-                            s.state = 4
-                        }
-                    }
-                    4 -> {
-                        // 4: RETRACTING HAND(S) BACK DOWN BEFORE FADING AWAY
-                        s.handReachProgress -= 0.50f * dtSeconds
-                        val p = s.handReachProgress.coerceIn(0f, 1f)
-                        when (s.armSide) {
-                            0 -> { s.leftArmProgress = p; s.rightArmProgress = 0f }
-                            1 -> { s.rightArmProgress = p; s.leftArmProgress = 0f }
-                            else -> { s.leftArmProgress = p; s.rightArmProgress = p }
-                        }
-                        if (s.handReachProgress <= 0.0f) {
-                            s.handReachProgress = 0f
-                            s.leftArmProgress = 0f
-                            s.rightArmProgress = 0f
-                            // Once hand is safely lowered, start slow fade out to nothing
-                            s.state = 5
-                        }
-                    }
-                    5 -> {
-                        // 5: SLOW FADE OUT TO NOTHING (Dissipates into deep fog over ~5-6 seconds)
-                        s.alpha -= 0.16f * dtSeconds
-                        if (s.alpha <= 0.005f) {
-                            s.alpha = 0f
-                            s.leftArmProgress = 0f
-                            s.rightArmProgress = 0f
-                            s.handReachProgress = 0f
-                            s.state = 6
-                            val hiddenPause = when (s.id) {
-                                2 -> (2000..4000).random().toLong()
-                                0 -> (3000..6000).random().toLong()
-                                else -> (4000..7500).random().toLong()
-                            }
-                            s.nextActionTime = currentTime + hiddenPause
-                        }
-                    }
-                    6 -> {
-                        // 6: HIDDEN IN THE VOID COOLDOWN (ALPHA = 0)
-                        s.alpha = 0f
-                        if (currentTime >= s.nextActionTime) {
-                            // Reset position & depth and begin fading in anew
-                            when (s.id) {
-                                0 -> {
-                                    s.xRatio = (20..36).random() / 100f
-                                    s.depth = (32..48).random() / 100f
-                                }
-                                1 -> {
-                                    s.xRatio = (64..84).random() / 100f
-                                    s.depth = (45..60).random() / 100f
-                                }
-                                2 -> {
-                                    s.xRatio = (44..56).random() / 100f
-                                    s.depth = 0.32f
-                                }
-                            }
-                            s.state = 0
-                        }
-                    }
-                }
-            }
-        }
-
-        private fun renderBehindTheGlass(canvas: Canvas, speedFactor: Float, dt: Float) {
-            val screenWidth = canvas.width.toFloat()
-            val screenHeight = canvas.height.toFloat()
-            val density = resources.displayMetrics.density
-
-            // 1. Ambient Diffuse Backlighting Gradient
-            val lightCx = screenWidth * 0.5f + (smoothXOffset - 0.5f) * -35f * density
-            val lightCy = screenHeight * 0.40f
-            val lightRadius = screenWidth * 0.85f
-            val backlightShader = android.graphics.RadialGradient(
-                lightCx, lightCy, lightRadius,
-                intArrayOf(
-                    android.graphics.Color.argb(65, 36, 52, 71),
-                    android.graphics.Color.argb(30, 21, 32, 43),
-                    android.graphics.Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.55f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            behindGlassBacklightPaint.shader = backlightShader
-            canvas.drawRect(0f, 0f, screenWidth, screenHeight, behindGlassBacklightPaint)
-
-            // 2. Physical Frosted Glass Base Tint
-            canvas.drawRect(0f, 0f, screenWidth, screenHeight, behindGlassFogOverlayPaint)
-
-            // 3. Render Silhouettes (ordered by depth)
-            for (s in behindTheGlassSilhouettes) {
-                if (s.alpha <= 0.005f) continue
-
-                val parallaxX = (1f - s.depth * 0.7f) * -25f * density * (smoothXOffset - 0.5f)
-                val swayX = Math.sin(s.swayPhase.toDouble()).toFloat() * 6f * density * (1f - s.depth * 0.5f)
-                val posX = s.xRatio * screenWidth + parallaxX + swayX
-                val posY = s.yRatio * screenHeight
-
-                val curScale = (s.scale * (0.80f + s.depth * 0.35f))
-
-                // Configure blur filter according to distance
-                val filter = when {
-                    s.depth < 0.40f -> behindGlassFarBlur
-                    s.depth < 0.70f -> behindGlassMidBlur
-                    else -> behindGlassNearBlur
-                }
-                try {
-                    behindGlassSilhouettePaint.maskFilter = filter
-                } catch (e: Exception) {}
-
-                canvas.save()
-                canvas.translate(posX, posY)
-
-                // Build the single continuous anatomical silhouette with left/right arm positions
-                buildBehindGlassSilhouettePath(behindGlassSilhouettePath, density, s.leftArmProgress, s.rightArmProgress)
-
-                // 1. Outer Soft Smoky Penumbra (Diffusion Layer matching reference image)
-                try {
-                    behindGlassSilhouettePaint.maskFilter = when {
-                        s.depth < 0.40f -> behindGlassFarBlur
-                        s.depth < 0.70f -> behindGlassFarBlur
-                        else -> behindGlassMidBlur
-                    }
-                } catch (e: Exception) {}
-                behindGlassSilhouettePaint.color = android.graphics.Color.BLACK
-                behindGlassSilhouettePaint.alpha = ((s.alpha * 0.50f) * 255).toInt().coerceIn(1, 255)
-                canvas.save()
-                canvas.scale(curScale * 1.03f, curScale * 1.03f)
-                canvas.drawPath(behindGlassSilhouettePath, behindGlassSilhouettePaint)
-                canvas.restore()
-
-                // 2. Deep Core Shadow Silhouette (High contrast pitch-black, easy to see)
-                try {
-                    behindGlassSilhouettePaint.maskFilter = filter
-                } catch (e: Exception) {}
-                behindGlassSilhouettePaint.color = android.graphics.Color.BLACK
-                behindGlassSilhouettePaint.alpha = (s.alpha * 255).toInt().coerceIn(1, 255)
-                canvas.save()
-                canvas.scale(curScale, curScale)
-                canvas.drawPath(behindGlassSilhouettePath, behindGlassSilhouettePaint)
-                canvas.restore()
-
-                // 3. Glass Contact Condensation Bloom (Thermal moisture halo when fingers touch the cold glass barrier)
-                if (s.leftArmProgress > 0.05f) {
-                    val contactAlpha = (s.alpha * s.leftArmProgress * 45).toInt().coerceIn(0, 255)
-                    if (contactAlpha > 0) {
-                        val contactX = -(54f + 15f) * density * curScale
-                        val contactY = (135f - 255f * s.leftArmProgress - 35f) * density * curScale
-                        val contactRadius = 55f * density * curScale * s.leftArmProgress
-                        behindGlassContactPaint.shader = android.graphics.RadialGradient(
-                            contactX, contactY, contactRadius,
-                            intArrayOf(
-                                android.graphics.Color.argb(contactAlpha, 230, 245, 255),
-                                android.graphics.Color.argb(contactAlpha / 2, 180, 210, 235),
-                                android.graphics.Color.TRANSPARENT
-                            ),
-                            floatArrayOf(0f, 0.45f, 1f),
-                            android.graphics.Shader.TileMode.CLAMP
-                        )
-                        canvas.drawCircle(contactX, contactY, contactRadius, behindGlassContactPaint)
-                    }
-                }
-                if (s.rightArmProgress > 0.05f) {
-                    val contactAlpha = (s.alpha * s.rightArmProgress * 45).toInt().coerceIn(0, 255)
-                    if (contactAlpha > 0) {
-                        val contactX = (54f + 15f) * density * curScale
-                        val contactY = (135f - 255f * s.rightArmProgress - 35f) * density * curScale
-                        val contactRadius = 55f * density * curScale * s.rightArmProgress
-                        behindGlassContactPaint.shader = android.graphics.RadialGradient(
-                            contactX, contactY, contactRadius,
-                            intArrayOf(
-                                android.graphics.Color.argb(contactAlpha, 230, 245, 255),
-                                android.graphics.Color.argb(contactAlpha / 2, 180, 210, 235),
-                                android.graphics.Color.TRANSPARENT
-                            ),
-                            floatArrayOf(0f, 0.45f, 1f),
-                            android.graphics.Shader.TileMode.CLAMP
-                        )
-                        canvas.drawCircle(contactX, contactY, contactRadius, behindGlassContactPaint)
-                    }
-                }
-
-                canvas.restore()
-            }
-
-            // 4. Foreground Ambient Drifting Haze
-            val hazeAlpha = (0.12f * 255).toInt()
-            behindGlassHazePaint.alpha = hazeAlpha
-            val hazeShader = android.graphics.LinearGradient(
-                0f, screenHeight * 0.25f, screenWidth, screenHeight * 0.60f,
-                intArrayOf(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.argb(35, 255, 255, 255),
-                    android.graphics.Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.5f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            behindGlassHazePaint.shader = hazeShader
-            canvas.drawRect(0f, screenHeight * 0.25f, screenWidth, screenHeight * 0.60f, behindGlassHazePaint)
-
-            // 5. Frosted Border Vignette
-            val vignetteShader = android.graphics.RadialGradient(
-                screenWidth * 0.5f, screenHeight * 0.5f, screenWidth * 0.90f,
-                intArrayOf(
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.argb(45, 0, 0, 0),
-                    android.graphics.Color.argb(110, 0, 0, 0)
-                ),
-                floatArrayOf(0f, 0.6f, 1f),
-                android.graphics.Shader.TileMode.CLAMP
-            )
-            behindGlassVignettePaint.shader = vignetteShader
-            canvas.drawRect(0f, 0f, screenWidth, screenHeight, behindGlassVignettePaint)
-        }
     }
-
-    data class SilentRainStreak(
-        var x: Float,
-        var y: Float,
-        val layer: Int, // 0 = Background, 1 = Middle, 2 = Foreground
-        var speedY: Float,
-        var length: Float,
-        var strokeW: Float,
-        var baseAlpha: Float,
-        var currentAlpha: Float,
-        var speedMultiplier: Float
-    )
-
-    data class GlassDroplet(
-        var x: Float,
-        var y: Float,
-        var speedY: Float,
-        var radius: Float,
-        val maxRadius: Float,
-        val trailPoints: MutableList<Pair<Float, Float>> = mutableListOf(),
-        var slideDelay: Long = 0L,
-        var isMerged: Boolean = false,
-        var alpha: Float = 0.5f
-    )
 
     data class SakuraPetal(
         var x: Float,
@@ -2151,27 +1268,5 @@ class MotionWallpaperService : WallpaperService() {
         var swirlRadius: Float = 0f,
         var swirlCenterX: Float = 0f,
         var swirlCenterY: Float = 0f
-    )
-
-    data class BehindTheGlassSilhouette(
-        val id: Int,
-        var xRatio: Float,
-        var yRatio: Float,
-        var depth: Float,
-        var targetDepth: Float,
-        var scale: Float,
-        var alpha: Float,
-        var maxAlpha: Float,
-        var driftSpeedX: Float,
-        var driftDirection: Float,
-        var swayPhase: Float,
-        var swaySpeed: Float,
-        var leftArmProgress: Float = 0f,
-        var rightArmProgress: Float = 0f,
-        var handReachProgress: Float = 0f,
-        var targetHandReach: Float = 0f,
-        var armSide: Int = 1, // 0 = left, 1 = right, 2 = both
-        var nextActionTime: Long = 0L,
-        var state: Int = 0 // 0 = Emerge/Fade In, 1 = Idle/Drift, 2 = Raise Hand, 3 = Linger on Glass, 4 = Slow Fade Out to Nothing, 5 = Hidden Cooldown
     )
 }

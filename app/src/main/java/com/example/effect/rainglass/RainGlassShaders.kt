@@ -1,4 +1,4 @@
-package com.example.rainglass
+package com.example.effect.rainglass
 
 object RainGlassShaders {
 

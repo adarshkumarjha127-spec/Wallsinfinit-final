@@ -6,17 +6,22 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,11 +30,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -44,8 +53,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,6 +62,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,13 +72,16 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.AppSettings
@@ -80,6 +91,7 @@ import com.example.ui.components.decodeScaledBitmapForDisplay
 import com.example.ui.components.styleOptionForKey
 import com.example.ui.feedback.rememberStudioFeedback
 import com.example.ui.feedback.springPressScale
+import com.example.ui.glass.frostedGlass
 import com.example.ui.glass.liquidGlassBorder
 import com.example.ui.glass.liquidGlassLensOverlay
 import com.example.ui.glass.liquidGlassSurface
@@ -90,7 +102,9 @@ import com.example.ui.theme.StudioAccentBlue
 import com.example.ui.theme.StudioAccentSoft
 import com.example.ui.theme.StudioTextPrimary
 import com.example.ui.theme.StudioTextSecondary
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -108,9 +122,16 @@ private val rotationOptions = listOf(
 )
 
 private val HighBlurLiquidDropdownStyle = HazeStyle(
-    backgroundColor = Color.Transparent,
-    tints = emptyList(),
-    blurRadius = 34.dp,
+    backgroundColor = ObsidianSheet.copy(alpha = 0.68f),
+    tints = listOf(HazeTint(ObsidianSheet.copy(alpha = 0.58f))),
+    blurRadius = 38.dp,
+    noiseFactor = 0.035f
+)
+
+private val ApplyWindowFrostedStyle = HazeStyle(
+    backgroundColor = ObsidianSheet.copy(alpha = 0.42f),
+    tints = listOf(HazeTint(ObsidianSheet.copy(alpha = 0.36f))),
+    blurRadius = 26.dp,
     noiseFactor = 0.03f
 )
 
@@ -124,10 +145,9 @@ private enum class ActiveApplyDropdown(
 }
 
 /**
- * Opaque Apply configuration window floating directly over the app (not a separate page).
- * Uses Haze on the Apply window itself so opening any of the 3 thin dropdowns renders a
- * same-width, center-aligned, high-blur liquid-glass panel that genuinely refracts the
- * Apply menu underneath it (using RainGlassShaders-derived lens/meniscus optics).
+ * Frosted-glass Apply configuration window floating directly over the app (not a separate page).
+ * Blurs the underlying Discover/Studio screen via [backgroundHazeState] while keeping all internal
+ * controls and dropdowns styled with LiquidGlass.kt optics.
  */
 @Composable
 fun ApplyConfigWindow(
@@ -135,6 +155,7 @@ fun ApplyConfigWindow(
     settings: AppSettings?,
     isApplying: Boolean,
     errorMessage: String?,
+    backgroundHazeState: HazeState? = null,
     onDismiss: () -> Unit,
     onIntervalChanged: (String) -> Unit,
     onConfirmApply: (
@@ -179,19 +200,21 @@ fun ApplyConfigWindow(
     }
 
     var activeDropdown by remember { mutableStateOf<ActiveApplyDropdown?>(null) }
-    var showFineTuningOverlay by remember { mutableStateOf(false) }
+    var isFineTuningExpanded by remember { mutableStateOf(false) }
 
-    // Internal back gesture closes dropdown or Fine Tuning overlay before closing Apply window
-    BackHandler(enabled = activeDropdown != null || showFineTuningOverlay) {
+    // Internal back gesture closes dropdown or collapses inline Fine Tuning before closing Apply window
+    BackHandler(enabled = activeDropdown != null || isFineTuningExpanded) {
         when {
             activeDropdown != null -> activeDropdown = null
-            showFineTuningOverlay -> showFineTuningOverlay = false
+            isFineTuningExpanded -> isFineTuningExpanded = false
         }
     }
 
-    val supportsIntensity = remember(lockAnimation, homeAnimation) {
-        styleOptionForKey(lockAnimation).supportsIntensity || styleOptionForKey(homeAnimation).supportsIntensity
-    }
+    val lockStyle = remember(lockAnimation) { styleOptionForKey(lockAnimation, "sakura") }
+    val homeStyle = remember(homeAnimation) { styleOptionForKey(homeAnimation, "parallax") }
+    val supportsSpeed = lockStyle.supportsSpeed || homeStyle.supportsSpeed
+    val supportsDensity = lockStyle.supportsDensity || homeStyle.supportsDensity
+    val supportsIntensity = lockStyle.supportsIntensity || homeStyle.supportsIntensity
 
     // HazeState scoped strictly to the opaque Apply window card so opened dropdowns
     // genuinely blur and refract the Apply menu itself as their sibling!
@@ -201,9 +224,9 @@ fun ApplyConfigWindow(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f))
+            .background(Color.Black.copy(alpha = 0.42f))
             .clickable(
-                enabled = !isApplying && !showFineTuningOverlay && activeDropdown == null,
+                enabled = !isApplying && activeDropdown == null,
                 onClick = onDismiss
             )
             .statusBarsPadding()
@@ -217,19 +240,38 @@ fun ApplyConfigWindow(
                 .widthIn(max = 460.dp)
                 .fillMaxWidth()
         ) {
-            // SOURCE: opaque Apply menu card
-            Column(
-                modifier = Modifier
+            // Frosted-glass Apply window card (Haze + GlassRim matching the rest of the app);
+            // inner Column is hazeSource for the 3 floating LiquidGlass dropdowns.
+            val cardModifier = if (backgroundHazeState != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .frostedGlass(
+                        hazeState = backgroundHazeState,
+                        radius = 30.dp,
+                        style = ApplyWindowFrostedStyle,
+                        rimWidth = 2.4.dp
+                    )
+            } else {
+                Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(30.dp))
-                    .hazeSource(state = applyMenuHazeState)
-                    .background(ObsidianSheet)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(30.dp))
+                    .background(ObsidianSheet.copy(alpha = 0.90f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(30.dp))
+            }
+
+            Box(
+                modifier = cardModifier
                     .clickable(enabled = false, onClick = {})
-                    .padding(22.dp)
-                    .testTag("apply_config_window"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .hazeSource(state = applyMenuHazeState)
+                        .verticalScroll(rememberScrollState())
+                        .padding(22.dp)
+                        .testTag("apply_config_window"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -397,54 +439,136 @@ fun ApplyConfigWindow(
                     )
                 }
 
-                // Liquid-glass Fine Tuning button
+                // Inline expandable Fine Tuning section (same layer, down-facing arrow)
+                val fineTuningArrowRotation by animateFloatAsState(
+                    targetValue = if (isFineTuningExpanded) 180f else 0f,
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    label = "fine_tuning_arrow"
+                )
                 val fineTuningInteraction = remember { MutableInteractionSource() }
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
-                        .springPressScale(fineTuningInteraction, pressedScale = 0.97f)
                         .liquidGlassSurface(
-                            cornerRadius = 16.dp,
-                            refraction = 0.05f,
-                            edgeHighlight = 0.26f
+                            cornerRadius = 18.dp,
+                            active = isFineTuningExpanded,
+                            refraction = 0.055f,
+                            edgeHighlight = if (isFineTuningExpanded) 0.34f else 0.26f
                         )
-                        .clickable(
-                            interactionSource = fineTuningInteraction,
-                            indication = null
-                        ) {
-                            feedback.playButtonTick()
-                            showFineTuningOverlay = true
-                        }
-                        .padding(horizontal = 16.dp)
-                        .testTag("apply_fine_tuning_button"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .springPressScale(fineTuningInteraction, pressedScale = 0.985f)
+                            .clickable(
+                                interactionSource = fineTuningInteraction,
+                                indication = null
+                            ) {
+                                feedback.playButtonTick()
+                                isFineTuningExpanded = !isFineTuningExpanded
+                            }
+                            .padding(horizontal = 16.dp)
+                            .testTag("apply_fine_tuning_button"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = StudioAccentSoft,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Fine Tuning",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp
+                                ),
+                                color = StudioTextPrimary
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = StudioAccentSoft,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "Fine Tuning",
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 13.5.sp
-                            ),
-                            color = StudioTextPrimary
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = if (isFineTuningExpanded) "Collapse fine tuning" else "Expand fine tuning",
+                            tint = StudioTextSecondary,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .graphicsLayer { rotationZ = fineTuningArrowRotation }
                         )
                     }
-                    Text(
-                        text = "Open",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = StudioTextSecondary
-                    )
+
+                    AnimatedVisibility(
+                        visible = isFineTuningExpanded,
+                        enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                                .testTag("fine_tuning_section"),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+
+                            TuningSlider(
+                                label = "Home Screen Brightness",
+                                valueLabel = formatBrightnessPercent(homeBrightness),
+                                value = homeBrightness,
+                                range = -0.60f..0.40f,
+                                centerValue = 0f,
+                                onValueChange = { homeBrightness = it },
+                                testTag = "home_brightness_slider"
+                            )
+                            TuningSlider(
+                                label = "Lock Screen Brightness",
+                                valueLabel = formatBrightnessPercent(lockBrightness),
+                                value = lockBrightness,
+                                range = -0.60f..0.40f,
+                                centerValue = 0f,
+                                onValueChange = { lockBrightness = it },
+                                testTag = "lock_brightness_slider"
+                            )
+                            if (supportsSpeed) {
+                                TuningSlider(
+                                    label = "Animation Speed",
+                                    valueLabel = "${((animationSpeed * 10).roundToInt() / 10f)}x",
+                                    value = animationSpeed,
+                                    range = 0.4f..2.0f,
+                                    centerValue = 1.0f,
+                                    onValueChange = { animationSpeed = it },
+                                    testTag = "animation_speed_slider"
+                                )
+                            }
+                            if (supportsDensity) {
+                                TuningSlider(
+                                    label = "Effect Density",
+                                    valueLabel = "${((effectDensity * 10).roundToInt() / 10f)}x",
+                                    value = effectDensity,
+                                    range = 0.5f..2.0f,
+                                    centerValue = 1.0f,
+                                    onValueChange = { effectDensity = it },
+                                    testTag = "effect_density_slider"
+                                )
+                            }
+                            if (supportsIntensity) {
+                                TuningSlider(
+                                    label = "Effect Intensity",
+                                    valueLabel = "${((motionIntensity * 10).roundToInt() / 10f)}x",
+                                    value = motionIntensity,
+                                    range = 0.5f..2.0f,
+                                    centerValue = 1.0f,
+                                    onValueChange = { motionIntensity = it },
+                                    testTag = "effect_intensity_slider"
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (!errorMessage.isNullOrBlank()) {
@@ -524,6 +648,7 @@ fun ApplyConfigWindow(
                         }
                     }
                 }
+            }
             }
 
             // SIBLING of Apply menu hazeSource: same-width, center-aligned, high-blur liquid-glass dropdown
@@ -621,6 +746,10 @@ fun ApplyConfigWindow(
                                         }
                                         .padding(vertical = 3.dp)
                                         .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (isSelected) StudioAccentBlue.copy(alpha = 0.22f)
+                                            else Color.White.copy(alpha = 0.04f)
+                                        )
                                         .liquidGlassBorder(
                                             cornerRadius = 14.dp,
                                             active = isSelected,
@@ -651,147 +780,6 @@ fun ApplyConfigWindow(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Dedicated Fine Tuning overlay rendered OVER everything inside the Apply window
-        AnimatedVisibility(
-            visible = showFineTuningOverlay,
-            enter = fadeIn(tween(180)) + scaleIn(tween(200, easing = FastOutSlowInEasing), initialScale = 0.94f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.96f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.52f))
-                    .clickable { showFineTuningOverlay = false },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 420.dp)
-                        .fillMaxWidth()
-                        .liquidGlassSurface(
-                            cornerRadius = 28.dp,
-                            active = true,
-                            refraction = 0.08f,
-                            edgeHighlight = 0.40f
-                        )
-                        .clickable(enabled = false, onClick = {})
-                        .padding(22.dp)
-                        .testTag("fine_tuning_overlay"),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = StudioAccentSoft,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Fine Tuning",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.4).sp
-                                ),
-                                color = StudioTextPrimary
-                            )
-                        }
-                        IconButton(onClick = {
-                            feedback.playButtonTick()
-                            showFineTuningOverlay = false
-                        }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close fine tuning",
-                                tint = StudioTextSecondary
-                            )
-                        }
-                    }
-
-                    TuningSlider(
-                        label = "Home Screen Brightness",
-                        valueLabel = formatBrightnessPercent(homeBrightness),
-                        value = homeBrightness,
-                        range = -0.60f..0.40f,
-                        onValueChange = { homeBrightness = it },
-                        testTag = "home_brightness_slider"
-                    )
-                    TuningSlider(
-                        label = "Lock Screen Brightness",
-                        valueLabel = formatBrightnessPercent(lockBrightness),
-                        value = lockBrightness,
-                        range = -0.60f..0.40f,
-                        onValueChange = { lockBrightness = it },
-                        testTag = "lock_brightness_slider"
-                    )
-                    TuningSlider(
-                        label = "Animation Speed",
-                        valueLabel = "${((animationSpeed * 10).roundToInt() / 10f)}x",
-                        value = animationSpeed,
-                        range = 0.4f..2.0f,
-                        onValueChange = { animationSpeed = it },
-                        testTag = "animation_speed_slider"
-                    )
-                    TuningSlider(
-                        label = "Effect Density",
-                        valueLabel = "${((effectDensity * 10).roundToInt() / 10f)}x",
-                        value = effectDensity,
-                        range = 0.5f..2.0f,
-                        onValueChange = { effectDensity = it },
-                        testTag = "effect_density_slider"
-                    )
-                    if (supportsIntensity) {
-                        TuningSlider(
-                            label = "Effect Intensity",
-                            valueLabel = "${((motionIntensity * 10).roundToInt() / 10f)}x",
-                            value = motionIntensity,
-                            range = 0.5f..2.0f,
-                            onValueChange = { motionIntensity = it },
-                            testTag = "effect_intensity_slider"
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    val doneInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .springPressScale(doneInteraction, pressedScale = 0.96f)
-                            .liquidGlassSurface(
-                                cornerRadius = 16.dp,
-                                active = true,
-                                refraction = 0.06f,
-                                edgeHighlight = 0.34f
-                            )
-                            .clickable(
-                                interactionSource = doneInteraction,
-                                indication = null
-                            ) {
-                                feedback.playButtonTick()
-                                showFineTuningOverlay = false
-                            }
-                            .testTag("fine_tuning_done_button"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Done",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White
-                        )
                     }
                 }
             }
@@ -889,16 +877,40 @@ private fun LiquidGlassDropdownTrigger(
     }
 }
 
+/**
+ * Center-offset Liquid Glass slider:
+ * Maps [centerValue] to exact 50% (dead center) regardless of whether [range] is symmetric,
+ * draws a subtle center notch, grows the active liquid-glass fill from center to the thumb,
+ * and uses LiquidGlass.kt optics on both the track and pill thumb.
+ */
 @Composable
 private fun TuningSlider(
     label: String,
     valueLabel: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    centerValue: Float,
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val feedback = rememberStudioFeedback()
+    val density = LocalDensity.current
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val fraction = valueToFraction(value, range, centerValue)
+    var wasAtCenter by remember { mutableStateOf(kotlin.math.abs(fraction - 0.5f) < 0.02f) }
+
+    fun updateFromFraction(rawFraction: Float) {
+        val clamped = rawFraction.coerceIn(0f, 1f)
+        val snapped = if (kotlin.math.abs(clamped - 0.5f) < 0.025f) 0.5f else clamped
+        val isAtCenter = snapped == 0.5f
+        if (isAtCenter && !wasAtCenter) {
+            feedback.playButtonTick()
+        }
+        wasAtCenter = isAtCenter
+        currentOnValueChange(fractionToValue(snapped, range, centerValue))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -915,17 +927,131 @@ private fun TuningSlider(
                 color = StudioAccentSoft
             )
         }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = StudioTextPrimary,
-                activeTrackColor = StudioAccentBlue,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
-            ),
-            modifier = Modifier.testTag(testTag)
-        )
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .testTag(testTag),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val thumbWidth = 28.dp
+            val thumbHeight = 20.dp
+            val trackHeight = 10.dp
+            val thumbWidthPx = with(density) { thumbWidth.toPx() }
+            val maxWidthPx = with(density) { maxWidth.toPx() }
+            val usableWidthPx = (maxWidthPx - thumbWidthPx).coerceAtLeast(1f)
+            val usableWidthInt = usableWidthPx.roundToInt()
+
+            val thumbOffsetPx = (usableWidthPx * fraction).roundToInt()
+            val fillStartFraction = minOf(fraction, 0.5f)
+            val fillEndFraction = maxOf(fraction, 0.5f)
+            val fillStartPx = (thumbWidthPx / 2f) + usableWidthPx * fillStartFraction
+            val fillWidthPx = (usableWidthPx * (fillEndFraction - fillStartFraction)).coerceAtLeast(0f)
+
+            val gestureModifier = Modifier
+                .fillMaxSize()
+                .pointerInput(range, centerValue, usableWidthPx, thumbWidthPx) {
+                    detectTapGestures { offset ->
+                        val f = (offset.x - thumbWidthPx / 2f) / usableWidthPx
+                        updateFromFraction(f)
+                    }
+                }
+                .pointerInput(range, centerValue, usableWidthPx, thumbWidthPx) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        val f = (change.position.x - thumbWidthPx / 2f) / usableWidthPx
+                        updateFromFraction(f)
+                    }
+                }
+
+            Box(modifier = gestureModifier, contentAlignment = Alignment.CenterStart) {
+                // Liquid-glass track base
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(trackHeight)
+                        .liquidGlassSurface(
+                            cornerRadius = 999.dp,
+                            active = false,
+                            refraction = 0.04f,
+                            edgeHighlight = 0.24f
+                        )
+                )
+
+                // Active liquid-glass fill from center (0.5f) outward to thumb
+                if (fillWidthPx > 1f) {
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(fillStartPx.roundToInt(), 0) }
+                            .width(with(density) { fillWidthPx.toDp() })
+                            .height(trackHeight)
+                            .liquidGlassSurface(
+                                cornerRadius = 999.dp,
+                                active = true,
+                                refraction = 0.06f,
+                                edgeHighlight = 0.36f
+                            )
+                    )
+                }
+
+                // Subtle center tick marking default (0% / 1.0x)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(width = 2.dp, height = 14.dp)
+                        .clip(RoundedCornerShape(1.dp))
+                        .background(Color.White.copy(alpha = 0.38f))
+                )
+
+                // Molded liquid-glass pill thumb
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(thumbOffsetPx.coerceIn(0, usableWidthInt), 0) }
+                        .size(width = thumbWidth, height = thumbHeight)
+                        .liquidGlassSurface(
+                            cornerRadius = 999.dp,
+                            active = true,
+                            refraction = 0.085f,
+                            edgeHighlight = 0.55f
+                        )
+                        .liquidGlassBorder(
+                            cornerRadius = 999.dp,
+                            active = true,
+                            borderWidth = 1.dp,
+                            edgeHighlight = 0.58f
+                        )
+                )
+            }
+        }
+    }
+}
+
+private fun valueToFraction(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    centerValue: Float
+): Float {
+    val clamped = value.coerceIn(range.start, range.endInclusive)
+    return if (clamped <= centerValue) {
+        val span = (centerValue - range.start).coerceAtLeast(0.0001f)
+        ((clamped - range.start) / span) * 0.5f
+    } else {
+        val span = (range.endInclusive - centerValue).coerceAtLeast(0.0001f)
+        0.5f + ((clamped - centerValue) / span) * 0.5f
+    }.coerceIn(0f, 1f)
+}
+
+private fun fractionToValue(
+    fraction: Float,
+    range: ClosedFloatingPointRange<Float>,
+    centerValue: Float
+): Float {
+    val f = fraction.coerceIn(0f, 1f)
+    return if (f <= 0.5f) {
+        range.start + (f / 0.5f) * (centerValue - range.start)
+    } else {
+        centerValue + ((f - 0.5f) / 0.5f) * (range.endInclusive - centerValue)
     }
 }
 

@@ -11,16 +11,50 @@ data class MotionStyleOption(
     val key: String,
     val label: String,
     val supportsIntensity: Boolean = false,
+    val supportsSpeed: Boolean = false,
+    val supportsDensity: Boolean = false,
     val intensityHint: String = ""
 )
 
 val availableMotionStyles = listOf(
     MotionStyleOption("parallax", "Kinetic"),
-    MotionStyleOption("sakura", "Serene Sakura", supportsIntensity = true, intensityHint = "Adjust petal drift pace"),
-    MotionStyleOption("rain", "Silent Rain", supportsIntensity = true, intensityHint = "Adjust rainfall speed and density"),
-    MotionStyleOption("autumn", "Autumn Waltz", supportsIntensity = true, intensityHint = "Adjust breeze and leaf tempo"),
-    MotionStyleOption("pulse", "Pulse", supportsIntensity = true, intensityHint = "Adjust breathing pulse surge"),
-    MotionStyleOption("behind_the_glass", "Behind the Glass"),
+    MotionStyleOption(
+        "sakura",
+        "Serene Sakura",
+        supportsIntensity = true,
+        supportsSpeed = true,
+        supportsDensity = true,
+        intensityHint = "Adjust petal drift pace"
+    ),
+    MotionStyleOption(
+        "rain",
+        "Silent Rain",
+        supportsIntensity = true,
+        supportsSpeed = true,
+        supportsDensity = true,
+        intensityHint = "Adjust rainfall speed and density"
+    ),
+    MotionStyleOption(
+        "autumn",
+        "Autumn Waltz",
+        supportsIntensity = true,
+        supportsSpeed = true,
+        supportsDensity = true,
+        intensityHint = "Adjust breeze and leaf tempo"
+    ),
+    MotionStyleOption(
+        "pulse",
+        "Pulse",
+        supportsIntensity = true,
+        supportsSpeed = true,
+        intensityHint = "Adjust breathing pulse surge"
+    ),
+    MotionStyleOption(
+        "behind_the_glass",
+        "Behind the Glass",
+        supportsIntensity = true,
+        supportsSpeed = true
+    ),
     MotionStyleOption("none", "Static")
 )
 

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * AGSL liquid-glass surface shader derived directly from the optical math in
- * com.example.rainglass.RainGlassShaders:
+ * com.example.effect.rainglass.RainGlassShaders:
  *  - Lens / droplet normal:  nz = sqrt(max(1.0 - dot(d, d), 0.0))
  *  - Fresnel glassy sheen:   pow(field, 3.0) * 0.15
  *  - Meniscus rim highlight: smoothstep(0.75, 1.0, dist) * (1.0 - smoothstep(1.0, 1.02, dist))
@@ -167,16 +167,16 @@ half4 main(float2 coord) {
 
     float3 keyLight = normalize(float3(-0.42, -0.84, 0.34));
     float3 fillLight = normalize(float3(0.55, 0.78, 0.28));
-    float spec = pow(max(dot(normal, keyLight), 0.0), 6.0) * 0.28 +
-                 pow(max(dot(normal, fillLight), 0.0), 5.0) * 0.14;
+    float spec = pow(max(dot(normal, keyLight), 0.0), 7.0) * 0.16 +
+                 pow(max(dot(normal, fillLight), 0.0), 6.0) * 0.08;
 
     float field = (1.0 - dist);
-    float shine = pow(clamp(field, 0.0, 1.0), 3.0) * 0.10;
-    float edgeBand = smoothstep(0.75, 0.995, dist) * (1.0 - smoothstep(0.995, 1.03, dist));
-    float innerRim = smoothstep(-2.8, 0.0, sdf) * (1.0 - smoothstep(-0.2, 0.6, sdf));
-    float rim = edgeBand * uEdgeHighlight + innerRim * (0.28 + 0.40 * max(dot(n2, float2(-0.5, -0.86)), 0.0));
+    float shine = pow(clamp(field, 0.0, 1.0), 3.2) * 0.05;
+    float edgeBand = smoothstep(0.78, 0.995, dist) * (1.0 - smoothstep(0.995, 1.03, dist));
+    float innerRim = smoothstep(-2.6, 0.0, sdf) * (1.0 - smoothstep(-0.2, 0.6, sdf));
+    float rim = edgeBand * uEdgeHighlight + innerRim * (0.26 + 0.38 * max(dot(n2, float2(-0.5, -0.86)), 0.0));
 
-    float a = clamp(spec + shine * 0.45 + rim, 0.0, 0.85);
+    float a = clamp(spec + shine + rim, 0.0, 0.78);
     float3 tint = mix(float3(0.84, 0.92, 1.0), float3(1.0, 1.0, 1.0), rim);
     return half4(tint * a, a);
 }
@@ -193,8 +193,8 @@ fun Modifier.liquidGlassLensOverlay(
         shader.setFloatUniform("uEdgeHighlight", edgeHighlight)
         val brush = ShaderBrush(shader)
         onDrawWithContent {
-            drawContent()
             drawRect(brush)
+            drawContent()
         }
     }
 } else {

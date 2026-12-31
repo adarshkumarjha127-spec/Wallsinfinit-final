@@ -1,4 +1,4 @@
-package com.example.rainglass
+package com.example.effect.rainglass
 
 import android.content.Context
 import android.graphics.Bitmap

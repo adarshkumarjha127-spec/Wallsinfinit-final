@@ -52,15 +52,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,7 +80,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.example.data.AppSettings
 import com.example.data.Wallpaper
@@ -91,7 +89,6 @@ import com.example.ui.feedback.rememberStudioFeedback
 import com.example.ui.feedback.springPressScale
 import com.example.ui.glass.PureHazeGlassStyle
 import com.example.ui.glass.frostedGlass
-import com.example.ui.theme.ObsidianCanvas
 import com.example.ui.theme.ObsidianElevated
 import com.example.ui.theme.ObsidianHairline
 import com.example.ui.theme.ObsidianSheet
@@ -124,13 +121,10 @@ fun EngineScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val feedback = rememberStudioFeedback()
-    var showIntegrityDialog by remember { mutableStateOf(false) }
     var showIntervalMenu by remember { mutableStateOf(false) }
 
     // Real system & memory telemetry
     val targetFps = settings?.targetFps ?: 60
-    val frameBudgetMs = remember(targetFps) { 1000f / targetFps.coerceAtLeast(15) }
-    val effectDensity = settings?.effectDensity ?: 1.0f
     val batterySavingEnabled = settings?.batterySavingEnabled ?: true
     val batteryStopPercent = settings?.batteryStopPercent ?: 30
     val changeInterval = settings?.changeInterval ?: "1h"
@@ -144,10 +138,11 @@ fun EngineScreen(
         }
     }
 
-    var batteryLevel by remember { mutableIntStateOf(100) }
+    var batteryLevel by remember { mutableIntStateOf(readBatteryLevel(context)) }
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var usedHeapMb by remember { mutableIntStateOf(readUsedHeapMb()) }
     var isEngineBound by remember { mutableStateOf(MotionWallpaperService.isEngineBound) }
+    var lastFrameDrawMs by remember { mutableFloatStateOf(MotionWallpaperService.lastFrameDrawMs) }
     var isBatteryUnrestricted by remember(context) { mutableStateOf(false) }
 
     // Track STARTED state so Engine stops ALL polling & receivers when backgrounded or off-tab
@@ -161,6 +156,7 @@ fun EngineScreen(
                 isBatteryUnrestricted = readBatteryUnrestricted(context)
                 batteryLevel = readBatteryLevel(context)
                 isEngineBound = MotionWallpaperService.isEngineBound
+                lastFrameDrawMs = MotionWallpaperService.lastFrameDrawMs
                 usedHeapMb = readUsedHeapMb()
                 nowMillis = System.currentTimeMillis()
             }
@@ -218,6 +214,7 @@ fun EngineScreen(
                 nowMillis = System.currentTimeMillis()
                 usedHeapMb = readUsedHeapMb()
                 isEngineBound = MotionWallpaperService.isEngineBound
+                lastFrameDrawMs = MotionWallpaperService.lastFrameDrawMs
                 delay(1000L)
             }
         }
@@ -242,15 +239,10 @@ fun EngineScreen(
         formatRotationCountdown(changeInterval, settings?.lastChangeTime ?: nowMillis, nowMillis)
     }
 
-    val efficiencyScore = remember(targetFps, effectDensity, batterySavingEnabled) {
-        val fpsPenalty = when {
-            targetFps >= 90 -> 14
-            targetFps >= 60 -> 6
-            else -> 0
-        }
-        val densityPenalty = ((effectDensity - 1.0f).coerceAtLeast(0f) * 12f).roundToInt()
-        val saverBonus = if (batterySavingEnabled) 4 else 0
-        (98 - fpsPenalty - densityPenalty + saverBonus).coerceIn(68, 99)
+    val lastFrameLabel = if (isEngineBound && lastFrameDrawMs >= 0f) {
+        String.format(Locale.US, "%.1f ms", lastFrameDrawMs)
+    } else {
+        "—"
     }
 
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -292,9 +284,9 @@ fun EngineScreen(
                             )
                         }
                         Text(
-                            text = "${efficiencyScore}% eff.",
+                            text = if (isEngineBound) "Live" else "Idle",
                             style = MaterialTheme.typography.labelLarge,
-                            color = StudioAccentSoft
+                            color = if (isEngineBound) StudioStatusEmerald else StudioTextSecondary
                         )
                     }
 
@@ -305,8 +297,8 @@ fun EngineScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         MetricTile(
-                            label = "FRAME BUDGET",
-                            value = String.format(Locale.US, "%.1f ms", frameBudgetMs),
+                            label = "LAST FRAME",
+                            value = lastFrameLabel,
                             modifier = Modifier.weight(1f)
                         )
                         MetricTile(
@@ -622,7 +614,7 @@ fun EngineScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     CapabilityRow(
-                        label = "OpenGL ES Rain Glass",
+                        label = "OpenGL ES 2.0",
                         granted = supportsGlEs2,
                         statusText = if (supportsGlEs2) "Available" else "Unavailable"
                     )
@@ -632,34 +624,9 @@ fun EngineScreen(
                         granted = Build.VERSION.SDK_INT >= 33,
                         statusText = if (Build.VERSION.SDK_INT >= 33) "Shader" else "Fallback"
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    TextButton(
-                        onClick = {
-                            feedback.playButtonTick()
-                            showIntegrityDialog = true
-                        },
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .height(48.dp)
-                            .testTag("engine_integrity_button")
-                    ) {
-                        Text("Run Integrity Check", color = StudioAccentSoft)
-                    }
                 }
             }
         }
-    }
-
-    if (showIntegrityDialog) {
-        IntegrityDialog(
-            wallpapersCount = wallpapers.size,
-            enabledCount = wallpapers.count { it.isEnabled },
-            isEngineBound = isEngineBound,
-            supportsGlEs2 = supportsGlEs2,
-            glEsVersion = glEsVersion,
-            isBatteryUnrestricted = isBatteryUnrestricted,
-            onDismiss = { showIntegrityDialog = false }
-        )
     }
 }
 
@@ -811,62 +778,6 @@ private fun CapabilityRow(
                 style = MaterialTheme.typography.labelSmall,
                 color = if (granted) StudioStatusEmerald else StudioStatusAmber
             )
-        }
-    }
-}
-
-@Composable
-private fun IntegrityDialog(
-    wallpapersCount: Int,
-    enabledCount: Int,
-    isEngineBound: Boolean,
-    supportsGlEs2: Boolean,
-    glEsVersion: String,
-    isBatteryUnrestricted: Boolean,
-    onDismiss: () -> Unit
-) {
-    val feedback = rememberStudioFeedback()
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = ObsidianSheet,
-            shape = RoundedCornerShape(26.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, ObsidianHairline, RoundedCornerShape(26.dp))
-        ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Engine Integrity",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = StudioTextPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                InfoLine("Library Wallpapers", "$wallpapersCount total  ·  $enabledCount selected")
-                InfoLine("Live Service", if (isEngineBound) "Bound" else "Idle")
-                InfoLine("OpenGL ES", if (supportsGlEs2) "$glEsVersion ready" else "Fallback")
-                InfoLine("Battery Policy", if (isBatteryUnrestricted) "Unrestricted" else "System managed")
-                InfoLine("Bitmap Cache", "${WallpaperBitmapCache.cacheUsedKb() / 1024} / ${WallpaperBitmapCache.cacheMaxKb() / 1024} MB")
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        feedback.playButtonTick()
-                        onDismiss()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = StudioAccentBlue,
-                        contentColor = ObsidianCanvas
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Text("Done", fontWeight = FontWeight.SemiBold)
-                }
-            }
         }
     }
 }

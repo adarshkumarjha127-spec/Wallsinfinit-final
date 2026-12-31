@@ -165,9 +165,9 @@ private fun WallsInfinitApp(
             isPrewarmReady = true
         }
     }
-    // Hard safety cap matching the unhurried ~3.4s cursive opening animation
+    // Hard safety cap matching the brisk ~1.15s cursive opening animation
     LaunchedEffect(Unit) {
-        delay(3800L)
+        delay(1600L)
         isPrewarmReady = true
     }
 
@@ -422,7 +422,7 @@ private fun WallsInfinitApp(
             )
         }
 
-        // Layer 4: Dedicated Apply configuration window (no backdrop blur per design spec)
+        // Layer 4: Frosted-glass Apply configuration window blurring the underlying screen
         AnimatedVisibility(
             visible = showApplyWindow,
             enter = fadeIn(tween(200)) + scaleIn(tween(220, easing = FastOutSlowInEasing), initialScale = 0.94f),
@@ -433,6 +433,7 @@ private fun WallsInfinitApp(
                 settings = settings,
                 isApplying = isApplying,
                 errorMessage = applyError,
+                backgroundHazeState = chromeHazeState,
                 onDismiss = {
                     if (!isApplying) {
                         showApplyWindow = false
