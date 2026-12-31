@@ -15,13 +15,26 @@
 
 ## ✨ Highlights
 
-- **Independent Home & Lock Screen Effects** — Run different motion styles, brightness levels, and entrance zoom on your Lock Screen and Home Screen.
-- **Liquid-Glass & Haze UI** — Frosted glass surfaces with custom refraction highlights, spring-press physics, and tactile audio/haptic feedback.
-- **Interactive Experience Preview** — Test wallpapers and live effects inside a simulated 2-page Home & Lock Screen phone frame before applying.
-- **Smart Multi-Wallpaper Rotation** — Select up to **5 wallpapers** and rotate automatically every `1h`, `5h`, `12h`, `24h`, `On unlock`, or manually.
-- **Battery Guardian & FPS Control** — Pause motion effects automatically below your chosen battery percentage and tune Target FPS (`30 / 60 / 90`), Effect Speed, and Effect Density.
-- **4K-Safe Resolution Scaling** — Automatically scales oversized images to match your display budget while keeping lightweight `RGB_565` gallery thumbnails.
-- **Wall Infinit Clock Widget** — Minimalist home-screen clock widget displaying the active wallpaper title.
+- No permissions , No internet access , No ads , No tracker
+- Pick own wallpapers from Android media picker
+- 4k Protections on wallpapers
+- Supports android 7+
+- Android 13+ Glassmorphism ui build with haze v1.7.2 and liquid glass
+- Shorter versions fall back cleanly so you sit back and enjoy it even on android 7 - android 13
+- *Smooth satisfying navigation you will love it*
+- Vibrant , expressive , and material you shades directly on wallpaper cards
+- **Battery Guardian:** Stops animation at battery threshold *you decide*
+
+---
+
+## 🎶 Screenshots
+-<img width="720" height="1612" alt="Discover1" src="https://github.com/user-attachments/assets/a96c8824-da1c-4805-beed-2804d59cfce9" />
+-<img width="720" height="1612" alt="Discover2" src="https://github.com/user-attachments/assets/7bac1077-9d43-407c-bc36-b9edf2153060" />
+-<img width="720" height="1612" alt="Experience" src="https://github.com/user-attachments/assets/d738d889-7080-46ae-821a-d7c4662f7e1e" />
+-<img width="720" height="1612" alt="Engline1" src="https://github.com/user-attachments/assets/f29a4651-fbff-489d-af17-3410f88ae09c" />
+-<img width="720" height="1612" alt="Engine2" src="https://github.com/user-attachments/assets/8d2e4fa4-5b72-471c-b663-e8f23914b1c8" />
+-<img width="720" height="1612" alt="Apply_MenuFinetune" src="https://github.com/user-attachments/assets/4d3e5a26-89ed-41d4-ae9a-b39c58b985de" />
+-<img width="720" height="1612" alt="Apply_menu" src="https://github.com/user-attachments/assets/0ebb92e1-5168-4496-968c-3bc1ccc12807" />
 
 ---
 
@@ -31,40 +44,29 @@
 | :--- | :--- |
 | **Kinetic** | Smooth parallax motion tied to launcher page scrolling |
 | **Serene Sakura** | Drifting cherry blossom petals with adjustable tempo |
-| **Silent Rain** | OpenGL ES frosted-glass condensation & refractive water droplets |
+| **Silent Rain** | Compose2 diagonal silent + serene rainfall |
 | **Autumn Waltz** | Layered drifting leaves with gentle breeze physics |
 | **Pulse** | Subtle breathing ambient glow surge |
-| **Behind the Glass** | Atmospheric frosted silhouettes and contact haze |
+| **Behind the Glass** | Dimmed wallpaper , human silhouette appears make contact to screen and fades away |
 | **Static** | Crisp, motionless wallpaper display |
 
 ---
-
-## 🖼️ Built-In Collection & Custom Import
-
-Includes **9 built-in wallpapers** (*Cosmic Flow, Peaceful Forest, Abstract Fluid, Nova Wave, Metro Dusk, Forest Floor, Peak, Canyon, Desert Dune*) plus zero-permission custom image import via the **Android Photo Picker**.
-
----
-
-## 📥 Download & Install
-
-1. Go to [**Releases**](../../releases) and download **`Walls-Infinit-v1.0.apk`**.
-2. Install it on your Android device (**Android 7.0 / API 24+**).
-3. Open **Walls Infinit**, select 1–5 wallpapers, customize your Home & Lock effects, and tap **Set as Live Wallpaper**.
-
----
-
 ## 🛠️ Tech Stack
 
 - **Language & UI:** Kotlin, Jetpack Compose, Material 3
 - **Blur & Glass:** [Haze](https://github.com/chrisbanes/haze) + custom liquid-glass lens modifiers
-- **Live Rendering:** Android `WallpaperService` (Canvas & OpenGL ES 2.0)
+- **Live Rendering:** Android `WallpaperService` (Canvas & Compose 2.0)
 - **Persistence & Concurrency:** Room Database, Kotlin Coroutines & Flow, ViewModel
 
 ---
+## 😑 Expected Bugs 
 
-## 🏗️ Build from Source
+- Some miui devices don't give event scroll to wallpaper so effect like kinetic and scroll related effects don't work 
+- Same with smart launcher...etc*
+- Some OS don't give phone unlocked event to wallpaper so expect not rotating wallpaper on unlock event sometime
+- **Most importantly be with me i will fix each one of them**
 
-```bash
-git clone https://github.com/<adarshkumarjha127-spec>/<Wallsinfinit-final>.git
-cd <Wallsinfinit-final>
-./gradlew assembleDebug
+---
+## ❤️ Built with Love
+- *Feel free to send suggestions for new features ,new effects.*
+- *Star the project to see it go better everyday.*
