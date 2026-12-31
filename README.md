@@ -64,7 +64,7 @@
 ## 😑 Expected Bugs 
 
 - Some miui devices don't give event scroll to wallpaper so effect like kinetic and scroll related effects don't work 
-- Same with smart launcher...etc*
+- Same with smart launcher...etc
 - Some OS don't give phone unlocked event to wallpaper so expect not rotating wallpaper on unlock event sometime
 - **Most importantly be with me i will fix each one of them**
 
