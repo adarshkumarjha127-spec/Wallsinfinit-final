@@ -28,13 +28,15 @@
 ---
 
 ## 🎶 Screenshots
--<img width="720" height="1612" alt="Discover1" src="https://github.com/user-attachments/assets/a96c8824-da1c-4805-beed-2804d59cfce9" />
--<img width="720" height="1612" alt="Discover2" src="https://github.com/user-attachments/assets/7bac1077-9d43-407c-bc36-b9edf2153060" />
--<img width="720" height="1612" alt="Experience" src="https://github.com/user-attachments/assets/d738d889-7080-46ae-821a-d7c4662f7e1e" />
--<img width="720" height="1612" alt="Engline1" src="https://github.com/user-attachments/assets/f29a4651-fbff-489d-af17-3410f88ae09c" />
--<img width="720" height="1612" alt="Engine2" src="https://github.com/user-attachments/assets/8d2e4fa4-5b72-471c-b663-e8f23914b1c8" />
--<img width="720" height="1612" alt="Apply_MenuFinetune" src="https://github.com/user-attachments/assets/4d3e5a26-89ed-41d4-ae9a-b39c58b985de" />
--<img width="720" height="1612" alt="Apply_menu" src="https://github.com/user-attachments/assets/0ebb92e1-5168-4496-968c-3bc1ccc12807" />
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/a96c8824-da1c-4805-beed-2804d59cfce9" alt="Discover1" width="220" />
+  <img src="https://github.com/user-attachments/assets/7bac1077-9d43-407c-bc36-b9edf2153060" alt="Discover2" width="220" />
+  <img src="https://github.com/user-attachments/assets/d738d889-7080-46ae-821a-d7c4662f7e1e" alt="Experience" width="220" />
+  <img src="https://github.com/user-attachments/assets/f29a4651-fbff-489d-af17-3410f88ae09c" alt="Engine1" width="220" />
+  <img src="https://github.com/user-attachments/assets/8d2e4fa4-5b72-471c-b663-e8f23914b1c8" alt="Engine2" width="220" />
+  <img src="https://github.com/user-attachments/assets/4d3e5a26-89ed-41d4-ae9a-b39c58b985de" alt="Apply_MenuFinetune" width="220" />
+  <img src="https://github.com/user-attachments/assets/0ebb92e1-5168-4496-968c-3bc1ccc12807" alt="Apply_menu" width="220" />
+</p>
 
 ---
 
