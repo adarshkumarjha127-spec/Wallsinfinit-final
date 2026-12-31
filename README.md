@@ -7,7 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024)-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![OpenGL ES](https://img.shields.io/badge/OpenGL%20ES-2.0-5586A4?style=for-the-badge&logo=opengl&logoColor=white)
-![Version](https://img.shields.io/badge/Version-1.0-0A84FF?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-1.0.2-0A84FF?style=for-the-badge)
 
 </div>
 
